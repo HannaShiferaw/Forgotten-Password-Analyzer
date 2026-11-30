@@ -1,43 +1,40 @@
 package main
 
 import (
-    "fmt"
-    "log"
-    "net/http"
+	"fmt"
+	"log"
+	"net/http"
+	"time"
+
+	"forgotten-password-analyzer/internal/config"
+	"forgotten-password-analyzer/internal/handlers"
+	"forgotten-password-analyzer/internal/store"
 )
 
-// in-memory storage for resets
-var resetCount = 0
-
 func main() {
-    http.HandleFunc("/log-reset", logResetHandler)
-    http.HandleFunc("/alerts", alertsHandler)
+	cfg := config.Load()
 
-    fmt.Println("Forgotten Password Analyzer running on http://localhost:8080")
-    log.Fatal(http.ListenAndServe(":8080", nil))
-}
+	s, err := store.New(cfg.LogFile)
+	if err != nil {
+		log.Fatalf("could not open the log file: %v", err)
+	}
 
-func logResetHandler(w http.ResponseWriter, r *http.Request) {
-    if r.Method != http.MethodPost {
-        w.WriteHeader(http.StatusMethodNotAllowed)
-        w.Write([]byte("Only POST requests allowed"))
-        return
-    }
+	h := &handlers.Handler{Store: s, Cfg: cfg}
 
-    resetCount++ // increment counter for each reset
-    w.Write([]byte("Password reset logged"))
-}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", h.Health)
+	mux.HandleFunc("/log-reset", h.LogReset)
+	mux.HandleFunc("/alerts", h.Alerts)
+	mux.HandleFunc("/report", h.Report)
+	mux.HandleFunc("/attempts", h.Attempts)
 
-func alertsHandler(w http.ResponseWriter, r *http.Request) {
-    if r.Method != http.MethodGet {
-        w.WriteHeader(http.StatusMethodNotAllowed)
-        w.Write([]byte("Only GET requests allowed"))
-        return
-    }
+	server := &http.Server{
+		Addr:         ":" + cfg.Port,
+		Handler:      mux,
+		ReadTimeout:  5 * time.Second,
+		WriteTimeout: 10 * time.Second,
+	}
 
-    if resetCount > 3 {
-        w.Write([]byte(fmt.Sprintf("Alert! %d resets detected", resetCount)))
-    } else {
-        w.Write([]byte("No alerts yet"))
-    }
+	fmt.Printf("Forgotten Password Analyzer running on http://localhost:%s\n", cfg.Port)
+	log.Fatal(server.ListenAndServe())
 }
